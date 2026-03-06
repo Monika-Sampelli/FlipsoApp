@@ -1,0 +1,64 @@
+trigger:
+- main  # This ensures every push to the main branch starts the pipeline
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  # Replace 'flipso-web-app' with the actual name of the Web App you created in Azure
+  azureWebAppName: 'flipso-web-app'
+  # Set the connection name you created in Azure DevOps Service Connections
+  azureServiceConnection: 'MyAzureServiceConnection'
+  buildConfiguration: 'Release'
+
+stages:
+- stage: Build
+  displayName: 'Build and Package'
+  jobs:
+  - job: Build
+    steps:
+    # 1. Install .NET SDK
+    - task: UseDotNet@2
+      inputs:
+        packageType: 'sdk'
+        version: '8.x' # Ensure this matches your local ASP.NET Core version
+
+    # 2. Restore dependencies
+    - script: dotnet restore
+      displayName: 'Restore dependencies'
+
+    # 3. Build the application
+    - script: dotnet build --configuration $(buildConfiguration)
+      displayName: 'Build Flipso App ($(buildConfiguration))'
+
+    # 4. Publish the application to a folder
+    - script: dotnet publish --configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)
+      displayName: 'Publish App'
+
+    # 5. Upload the published files as an artifact
+    - task: PublishBuildArtifacts@1
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+        ArtifactName: 'drop'
+        publishLocation: 'Container'
+
+- stage: Deploy
+  displayName: 'Deploy to Azure Web App'
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - deployment: Deploy
+    environment: 'production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          # 6. Deploy to Azure App Service
+          - task: AzureRmWebAppDeployment@4
+            inputs:
+              ConnectionType: 'AzureRM'
+              azureSubscription: $(azureServiceConnection)
+              appType: 'webAppLinux'
+              WebAppName: $(azureWebAppName)
+              packageForLinux: '$(Pipeline.Workspace)/drop/*.zip'
+
